@@ -1,4 +1,4 @@
-# radiogen: a builder for locked radio and podcast apps
+# radio-gen: a builder for locked radio and podcast apps
 
 ## What this repository is
 
