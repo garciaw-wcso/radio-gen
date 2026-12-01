@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    FILE: app/src/main/res/drawable/ic_launcher_foreground.xml
+    Copyright (c) 2026 Washtenaw County Sheriff's Office. See the file LICENSE.
+    SPDX-License-Identifier: BSD-3-Clause
+
+    WHAT IS THIS FILE?
+      The picture on the app's icon (a small radio set), drawn as shapes so
+      it stays sharp at any size.
+
+    WHAT HAPPENS IF IT IS REMOVED OR BROKEN?
+      The app will not build, because the icon file refers to it.
+-->
+<!-- Simple radio glyph inside the 66dp adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M33,44 L71,34 L72.5,38 L45,45.5 L75,45.5 Q78,45.5 78,48.5 L78,72 Q78,75 75,75 L33,75 Q30,75 30,72 L30,47 Q30,44.8 33,44 Z" />
+    <path android:fillColor="#FF1F4E79"
+        android:pathData="M54,60 m-9,0 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0" />
+    <path android:fillColor="#FF1F4E79"
+        android:pathData="M36,52 L46,52 L46,55 L36,55 Z M36,58 L46,58 L46,61 L36,61 Z M36,64 L46,64 L46,67 L36,67 Z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M54,60 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0" />
+</vector>

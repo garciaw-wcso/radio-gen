@@ -1,0 +1,42 @@
+# ============================================================================
+# FILE: worker/wrangler.relay.toml
+# Copyright (c) 2026 Washtenaw County Sheriff's Office. See the file LICENSE.
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# WHAT IS THIS FILE?
+#   The deployment settings for the podcast relay: the one server the
+#   podcast app on the tablets talks to. It is a second Worker, separate
+#   from the builder website.
+#
+# WHY IS IT SEPARATE?
+#   The builder website is behind a sign-in, which a tablet cannot do. The
+#   relay is reached by the tablets, so it is protected differently: every
+#   request must carry the app's key, and it serves only shows on the
+#   saved podcast list.
+#
+# WHAT HAPPENS IF IT IS REMOVED OR BROKEN?
+#   The relay cannot be deployed. The copy already running is not affected
+#   until the next deploy.
+#
+# NAMES THAT BELONG TO ONE ORGANIZATION
+#   The relay's name and the storage bucket's name below are placeholders.
+#   The deploy workflow replaces them with the repository variables
+#   RELAY_WORKER_NAME and R2_BUCKET_NAME. See docs/SETUP.md, step 3.
+#
+# NEVER CHANGE WITHOUT REVIEW:
+#   Never put the app key in this file. It is kept in Cloudflare's secret
+#   store under the name APP_KEY.
+# ============================================================================
+# WHAT: The relay's name on Cloudflare and its starting file.
+name = "podcast-relay"
+main = "src/relay.js"
+compatibility_date = "2026-10-01"
+
+# WHAT: The same storage as the builder website. The relay reads the saved podcast list from
+#       it, and keeps a short-lived copy of each show's episode list there.
+[[r2_buckets]]
+binding = "JOBS"
+bucket_name = "radio-builds"
+
+# Secret (set with `npx wrangler secret put APP_KEY -c wrangler.relay.toml`):
+#   APP_KEY   random string of 32+ characters; same value as the GitHub secret PODCAST_RELAY_KEY

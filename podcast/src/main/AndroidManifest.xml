@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    FILE: podcast/src/main/AndroidManifest.xml
+    Copyright (c) 2026 Washtenaw County Sheriff's Office. See the file LICENSE.
+    SPDX-License-Identifier: BSD-3-Clause
+    STATUS: Has been started on a tablet. Video playback is written and
+            compiles but has NOT YET BEEN RUN ON A TABLET.
+
+    WHAT IS THIS FILE?
+      Every Android app has a "manifest". It tells the operating system what
+      the app is called, which screen to show first, which background parts
+      it has, and what the app is allowed to do.
+
+    WHY DOES IT MATTER HERE?
+      Two things in this file are part of keeping the app to its approved
+      shows.
+      1. Only one part of the app can be started from outside it: the
+         main screen, from the app's icon. There are no "deep links" and
+         no share targets, so no other app can hand this one a link to
+         play.
+      2. The player (PlaybackService) is marked not exported, so only
+         this app's own screen can give it orders.
+
+    WHAT HAPPENS IF IT IS REMOVED OR BROKEN?
+      The app cannot be built or installed without a manifest.
+
+    NEVER CHANGE WITHOUT REVIEW:
+      - Do not add an "intent-filter" that accepts addresses, files or
+        shared text.
+      - Do not change android:exported on the service to "true".
+      - Do not remove android:networkSecurityConfig.
+      - Do not add permissions. The five below are the smallest set a
+        streaming player needs.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- WHAT: The five permissions the app asks for.
+         WHY:  INTERNET lets it reach the relay, the only server it contacts.
+               WAKE_LOCK keeps the connection alive when the screen turns off. The two
+               FOREGROUND_SERVICE lines let sound keep playing while the app is not on
+               screen. POST_NOTIFICATIONS lets it show the playback notification. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- WHAT: Settings for the whole app.
+         HOW:  "android:name" starts CrashLog.kt before anything else. "allowBackup" is
+               off so nothing from the app, including listening history, is copied off
+               the device. "networkSecurityConfig" points at the file that forbids
+               unencrypted connections. -->
+    <application
+        android:name=".CrashCatchingApp"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Radio"
+        tools:ignore="DataExtractionRules">
+
+        <!-- WHAT: The one screen, and the only part of the app another program can
+                   start.
+             WHY:  There are no deep links or share targets, so nothing outside the app
+                   can hand it a link.
+             HOW:  "singleTask" means a second copy of the screen is never opened.
+                   "configChanges" means the screen redraws itself when the tablet is
+                   rotated, without restarting. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- WHAT: The player, which keeps running when the screen is off.
+             WHY:  It is not exported, so only this app's own screen can connect to it.
+                   The playback notification and headset buttons still work, because
+                   Android passes those through its own media controls. -->
+        <service
+            android:name=".PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

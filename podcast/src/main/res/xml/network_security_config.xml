@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    FILE: podcast/src/main/res/xml/network_security_config.xml
+    Copyright (c) 2026 Washtenaw County Sheriff's Office. See the file LICENSE.
+    SPDX-License-Identifier: BSD-3-Clause
+
+    WHAT IS THIS FILE?
+      A rule Android enforces for this app: no unencrypted connections, to
+      any site.
+
+    WHY DOES IT EXIST?
+      The app talks to exactly one server, the relay, and always over an
+      encrypted connection. This rule makes Android itself refuse anything
+      else, as a second check behind the one in Data.kt.
+
+    WHAT HAPPENS IF IT IS REMOVED OR BROKEN?
+      The app will not build, because the manifest refers to this file.
+
+    NEVER CHANGE WITHOUT REVIEW:
+      Do not set cleartextTrafficPermitted to "true".
+-->
+<!-- The podcast app only talks to the episode relay, over HTTPS. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

@@ -1,0 +1,76 @@
+# ============================================================================
+# FILE: worker/wrangler.toml
+# Copyright (c) 2026 Washtenaw County Sheriff's Office. See the file LICENSE.
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# WHAT IS THIS FILE?
+#   The deployment settings for the builder website: the pages where the
+#   station list and podcast list are edited and where builds are started.
+#   "Wrangler" is Cloudflare's tool for publishing a Worker (a small
+#   program that runs on Cloudflare's servers), and this is the file it
+#   reads.
+#
+# WHY DOES IT MATTER?
+#   It names the storage the site uses, the repository whose build
+#   workflow it starts, and the sign-in service that guards it. It holds
+#   no secrets.
+#
+# WHERE THE SECRETS ARE
+#   Passwords and keys are stored in Cloudflare's secret store, never in
+#   this file. The deploy workflow (.github/workflows/deploy-workers.yml)
+#   sets them. docs/DEPLOYING.md lists each one.
+#
+# WHAT HAPPENS IF IT IS REMOVED OR BROKEN?
+#   The site cannot be deployed. The copy already running is not affected
+#   until the next deploy.
+#
+# NAMES THAT BELONG TO ONE ORGANIZATION
+#   The Worker's name, the storage bucket's name and the repository's name
+#   below are placeholders. The deploy workflow replaces them with the values
+#   in the repository's variables (BUILDER_WORKER_NAME, R2_BUCKET_NAME) and
+#   with the repository's own name. It refuses to publish if they are not
+#   set, because publishing under a placeholder name would create a new,
+#   separate website. See docs/SETUP.md, step 3.
+#
+# NEVER CHANGE WITHOUT REVIEW:
+#   - ACCESS_TEAM_DOMAIN and ACCESS_AUD. The deploy workflow fills in
+#     the real values. With wrong values, nobody can sign in.
+#   - Never put a token, key or password in this file.
+# ============================================================================
+# WHAT: The Worker's name on Cloudflare, its starting file, and the date that fixes which
+#       version of Cloudflare's behavior it runs against.
+name = "radio-builder"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+
+# WHAT: The storage the site uses. "R2" is Cloudflare's file storage. The code reaches this
+#       bucket under the name JOBS. It holds the saved lists, each build's inputs and
+#       report, and the finished apps.
+[[r2_buckets]]
+binding = "JOBS"
+bucket_name = "radio-builds"
+
+# WHAT: Plain settings: the default app name, which repository and workflow a build starts,
+#       and the two Cloudflare Access values that say who may sign in (placeholders here,
+#       see above).
+[vars]
+DEFAULT_APP_NAME = "Radio"
+DEFAULT_PODCAST_APP_NAME = "Podcasts"
+GITHUB_REPO = "OWNER/REPOSITORY"
+GITHUB_WORKFLOW = "build-apk.yml"
+GITHUB_REF = "main"
+ACCESS_TEAM_DOMAIN = "YOUR-TEAM.cloudflareaccess.com"
+ACCESS_AUD = "PASTE-THE-ACCESS-APPLICATION-AUD-TAG"
+
+# Secrets (set with `npx wrangler secret put NAME`, never in this file):
+#   GITHUB_TOKEN  fine-grained token, this repo only, "Actions: Read and write"
+#   CI_SECRET     random string of 32+ characters, same value as the repo secret RADIO_CI_SECRET
+#   PODCASTINDEX_KEY / PODCASTINDEX_SECRET   free keys from api.podcastindex.org (podcast search)
+
+# WHAT: Treat files ending in ".client.js" as plain text.
+# WHY:  Those files are the scripts that run in the visitor's browser. The site sends them
+#       to the browser as they are. It does not run them itself.
+[[rules]]
+type = "Text"
+globs = ["**/*.client.js"]
+fallthrough = false

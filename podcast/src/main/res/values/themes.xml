@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    FILE: podcast/src/main/res/values/themes.xml
+    Copyright (c) 2026 Washtenaw County Sheriff's Office. See the file LICENSE.
+    SPDX-License-Identifier: BSD-3-Clause
+
+    WHAT IS THIS FILE?
+      The app's start-up look: a dark background, no title bar, and a
+      see-through status bar. It applies only until the app's own screen
+      (ui/PodcastScreen.kt) has drawn itself.
+
+    WHAT HAPPENS IF IT IS REMOVED OR BROKEN?
+      The app will not build, because the manifest refers to this theme.
+-->
+<resources>
+    <style name="Theme.Radio" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
+</resources>

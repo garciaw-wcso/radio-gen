@@ -1,0 +1,15 @@
+LIBRARIES PACKED INTO THIS APP
+
+The following libraries are used under the Apache License, Version 2.0, printed below.
+
+Jetpack Compose and other AndroidX libraries (Activity, Core, Lifecycle). Copyright The Android Open Source Project.
+
+AndroidX Media3, including ExoPlayer. Copyright The Android Open Source Project.
+
+OkHttp and Okio. Copyright Square, Inc.
+
+Kotlin standard library and Kotlin coroutines. Copyright JetBrains s.r.o. and Kotlin Programming Language contributors.
+
+Guava. Copyright The Guava Authors.
+
+The typeface is Atkinson Hyperlegible. Copyright 2020 Braille Institute of America, Inc. It is used under the SIL Open Font License, Version 1.1, printed last.

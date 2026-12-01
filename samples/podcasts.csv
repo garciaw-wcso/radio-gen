@@ -1,0 +1,4 @@
+feed_url,name,genre,language
+https://feeds.npr.org/510289/podcast.xml,Planet Money,"Money, Business",English
+https://feeds.npr.org/510298/podcast.xml,TED Radio Hour,"Ideas, Science",English
+https://feeds.npr.org/510318/podcast.xml,Up First,News,English

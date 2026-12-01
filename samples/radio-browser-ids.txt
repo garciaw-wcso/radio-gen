@@ -1,0 +1,2 @@
+# One Radio Browser station UUID per line (find them at https://www.radio-browser.info).
+# Lines starting with # are ignored.

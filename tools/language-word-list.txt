@@ -1,0 +1,21 @@
+# ==============================================================================
+# FILE: tools/language-word-list.txt
+# Copyright (c) 2026 Washtenaw County Sheriff's Office. See the file LICENSE.
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# WHAT IS THIS FILE?
+#   A list of words and word-beginnings that tools/check-language.sh looks
+#   for. It supports standard 3 in README.md (neutral language).
+#
+# THIS COPY IS EMPTY ON PURPOSE.
+#   Which words describe a setting depends on the setting, and a list of them
+#   would itself describe it. Each organization keeps its own list. Put yours
+#   below, or keep it in a file named private/language-word-list.txt, which
+#   the check uses in place of this one when it exists.
+#
+# HOW TO WRITE IT
+#   One entry per line. Lines that begin with "#" are notes, like this one.
+#   An entry matches any word that STARTS with it, in capitals or small
+#   letters. For example, an entry "garden" would also match "gardens" and
+#   "gardening".
+# ==============================================================================

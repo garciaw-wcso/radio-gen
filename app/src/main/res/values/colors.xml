@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    FILE: app/src/main/res/values/colors.xml
+    Copyright (c) 2026 Washtenaw County Sheriff's Office. See the file LICENSE.
+    SPDX-License-Identifier: BSD-3-Clause
+
+    WHAT IS THIS FILE?
+      Two colors Android needs before the app's own code starts: the
+      background shown for the split second while the app opens, and the
+      background of the app's icon. All other colors are in ui/Theme.kt.
+
+    WHAT HAPPENS IF IT IS REMOVED OR BROKEN?
+      The app will not build, because themes.xml and the icon refer to these
+      names.
+-->
+<resources>
+    <color name="window_background">#FF0F1720</color>
+    <color name="ic_launcher_background">#FF1F4E79</color>
+</resources>

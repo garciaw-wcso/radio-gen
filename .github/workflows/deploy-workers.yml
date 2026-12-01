@@ -1,0 +1,199 @@
+# ============================================================================
+# FILE: .github/workflows/deploy-workers.yml
+# Copyright (c) 2026 Washtenaw County Sheriff's Office. See the file LICENSE.
+# SPDX-License-Identifier: BSD-3-Clause
+# STATUS: In use. Runs on every merge that changes the worker folder.
+#
+# WHAT IS THIS FILE?
+#   Instructions for GitHub's build service ("GitHub Actions"). It
+#   publishes the builder website and the podcast relay to Cloudflare.
+#   GitHub starts a fresh, temporary computer, follows the steps below on
+#   it, and then throws the computer away.
+#
+# WHY DOES IT EXIST?
+#   So that publishing never depends on one person's computer or on having
+#   a command line. It runs whenever a change to the "worker" folder is
+#   merged into the main branch, or when someone presses "Run workflow" on
+#   the Actions page.
+#
+# WHAT IT DOES NOT DO
+#   - It does not build or touch the Android apps. That is
+#     build-apk.yml.
+#   - It does not print any secret. Keys are passed in from the
+#     repository's secret store and hidden in the log.
+#
+# WHAT HAPPENS IF IT IS REMOVED OR BROKEN?
+#   The copies already running keep working. Changes would have to be
+#   published by hand (docs/DEPLOYING.md).
+#
+# NEVER CHANGE WITHOUT REVIEW:
+#   - "permissions". This workflow may only read the code.
+#   - The step "Check settings". It refuses to publish a site nobody
+#     could sign in to.
+#   - The step "Set the relay's app key". build-apk.yml works the key
+#     out the same way. If the two differ, the podcast app is refused by
+#     the relay.
+# ============================================================================
+name: Deploy Cloudflare Workers
+
+# WHAT: When this runs: on request, and on every change to the "worker" folder (or this
+#       file) merged into main.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["worker/**", ".github/workflows/deploy-workers.yml"]
+
+# WHAT: What this workflow may do to the repository: read it, nothing more.
+permissions:
+  contents: read
+
+# WHAT: Only one publish at a time. A second waits for the first to finish.
+concurrency:
+  group: deploy-workers
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: worker
+    # WHAT: The settings and secrets the steps need, taken from the repository's settings.
+    #       Secrets are never written into this file.
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      ACCESS_TEAM_DOMAIN: ${{ vars.ACCESS_TEAM_DOMAIN }}
+      ACCESS_AUD: ${{ vars.ACCESS_AUD }}
+      RELAY_KEY: ${{ secrets.PODCAST_RELAY_KEY }}
+      CI_SECRET: ${{ secrets.RADIO_CI_SECRET }}
+      PI_KEY: ${{ secrets.PODCASTINDEX_KEY }}
+      PI_SECRET: ${{ secrets.PODCASTINDEX_SECRET }}
+      # This organization's own names. See docs/SETUP.md, step 3.
+      BUILDER_NAME: ${{ vars.BUILDER_WORKER_NAME }}
+      RELAY_NAME: ${{ vars.RELAY_WORKER_NAME }}
+      R2_BUCKET: ${{ vars.R2_BUCKET_NAME }}
+      RADIO_APP_NAME: ${{ vars.RADIO_APP_NAME }}
+      PODCAST_APP_NAME: ${{ vars.PODCAST_APP_NAME }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # WHAT: Decide whether this copy of the repository publishes anything at all.
+      # WHY:  A copy that is only shared code (such as a public repository) has no
+      #       Cloudflare account behind it. There, a change to the worker folder should
+      #       pass quietly. A copy that HAS a Cloudflare token is expected to publish, and
+      #       carries on to "Check settings", which fails loudly if anything is missing.
+      #       Pressing "Run workflow" always carries on.
+      - name: Is this copy set up to publish?
+        id: gate
+        run: |
+          if [[ "${{ github.event_name }}" != "workflow_dispatch" && -z "$CLOUDFLARE_API_TOKEN" ]]; then
+            echo "::notice::This copy of the repository has no Cloudflare token, so nothing was published. See docs/SETUP.md."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # WHAT: Stop before publishing if a required setting is missing.
+      # WHY:  Without the two ACCESS values the site would turn everyone away.
+      - name: Check settings
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          missing=()
+          [[ -n "$CLOUDFLARE_API_TOKEN" ]] || missing+=("secret CLOUDFLARE_API_TOKEN")
+          [[ -n "$CLOUDFLARE_ACCOUNT_ID" ]] || missing+=("secret CLOUDFLARE_ACCOUNT_ID")
+          # Without these the builder page would lock everyone out, so refuse to deploy.
+          [[ -n "$ACCESS_TEAM_DOMAIN" ]] || missing+=("variable ACCESS_TEAM_DOMAIN")
+          [[ -n "$ACCESS_AUD" ]] || missing+=("variable ACCESS_AUD")
+          # Without these, publishing would create NEW Workers under the placeholder names in
+          # the settings files, and leave the ones in use untouched. So refuse.
+          [[ "$BUILDER_NAME" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || missing+=("variable BUILDER_WORKER_NAME (small letters, digits and dashes)")
+          [[ "$RELAY_NAME" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || missing+=("variable RELAY_WORKER_NAME (small letters, digits and dashes)")
+          [[ "$R2_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]] || missing+=("variable R2_BUCKET_NAME (small letters, digits and dashes)")
+          if (( ${#missing[@]} )); then
+            printf '::error::Missing repository setting: %s\n' "${missing[@]}"
+            exit 1
+          fi
+
+      # WHAT: Install Node.js (which runs the publishing tool), then the exact library
+      #       versions listed in worker/package-lock.json.
+      - uses: actions/setup-node@v5
+        if: steps.gate.outputs.skip != 'true'
+        with:
+          node-version: "22"
+
+      - run: npm ci
+        if: steps.gate.outputs.skip != 'true'
+
+      # WHAT: Write this organization's Worker names and storage name into the two settings
+      #       files, in place of the placeholders kept in the repository.
+      # WHY:  The repository is shared code. Names that belong to one organization are kept
+      #       in that organization's repository variables.
+      # HOW:  "sed" is a standard tool that replaces text in a file. The values were checked
+      #       in "Check settings" to contain only small letters, digits and dashes. The
+      #       changed files exist only on this temporary computer.
+      - name: Fill in this organization's names
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          sed -i -E "s/^name = \"radio-builder\"$/name = \"$BUILDER_NAME\"/; s/^bucket_name = .*/bucket_name = \"$R2_BUCKET\"/" wrangler.toml
+          sed -i -E "s/^name = \"podcast-relay\"$/name = \"$RELAY_NAME\"/; s/^bucket_name = .*/bucket_name = \"$R2_BUCKET\"/" wrangler.relay.toml
+          grep -q "^name = \"$BUILDER_NAME\"$" wrangler.toml && grep -q "^bucket_name = \"$R2_BUCKET\"$" wrangler.toml
+          grep -q "^name = \"$RELAY_NAME\"$" wrangler.relay.toml && grep -q "^bucket_name = \"$R2_BUCKET\"$" wrangler.relay.toml
+
+      # WHAT: Publish the builder website, filling in the two sign-in settings, this
+      #       repository's own name (so builds start here), and the default app names.
+      - name: Deploy the builder page
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          npx wrangler deploy \
+            --var "ACCESS_TEAM_DOMAIN:$ACCESS_TEAM_DOMAIN" \
+            --var "ACCESS_AUD:$ACCESS_AUD" \
+            --var "GITHUB_REPO:$GITHUB_REPOSITORY" \
+            --var "DEFAULT_APP_NAME:${RADIO_APP_NAME:-Radio}" \
+            --var "DEFAULT_PODCAST_APP_NAME:${PODCAST_APP_NAME:-Podcasts}"
+
+      # WHAT: Store the keys for the Podcast Index (the open podcast directory used for
+      #       search). Skipped when the keys are not set. The site then works without
+      #       search.
+      - name: Give the builder page its Podcast Index keys
+        if: steps.gate.outputs.skip != 'true' && env.PI_KEY != '' && env.PI_SECRET != ''
+        run: |
+          printf '%s' "$PI_KEY" | npx wrangler secret put PODCASTINDEX_KEY
+          printf '%s' "$PI_SECRET" | npx wrangler secret put PODCASTINDEX_SECRET
+
+      # WHAT: Publish the relay.
+      - name: Deploy the podcast episode relay
+        if: steps.gate.outputs.skip != 'true'
+        run: npx wrangler deploy -c wrangler.relay.toml
+
+      # WHAT: Give the relay the key the podcast app must show.
+      # HOW:  Use the secret PODCAST_RELAY_KEY if there is one. Otherwise work the key out
+      #       from RADIO_CI_SECRET (a fingerprint of that secret with a fixed label in
+      #       front). build-apk.yml does exactly the same, so the app and the relay always
+      #       agree. The key is hidden in the log.
+      # NOTE: The label "wcso-podcast-relay:" is only a fixed piece of text mixed into the
+      #       fingerprint. It names no server. NEVER CHANGE IT: every podcast app already
+      #       installed anywhere would be refused by its relay until rebuilt.
+      - name: Set the relay's app key
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          KEY="$RELAY_KEY"
+          if [[ -z "$KEY" ]]; then
+            [[ -n "$CI_SECRET" ]] || { echo "::error::Set PODCAST_RELAY_KEY or RADIO_CI_SECRET"; exit 1; }
+            KEY=$(printf 'wcso-podcast-relay:%s' "$CI_SECRET" | sha256sum | cut -d' ' -f1)
+          fi
+          echo "::add-mask::$KEY"
+          printf '%s' "$KEY" | npx wrangler secret put APP_KEY -c wrangler.relay.toml
+
+      # WHAT: Ask the relay's health address whether it is up.
+      - name: Check both are answering
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          sleep 5
+          RELAY="${{ secrets.PODCAST_RELAY_URL }}"
+          if [[ -n "$RELAY" ]]; then
+            curl -fsS "$RELAY/v1/health" && echo " <- relay healthy at $RELAY"
+          else
+            echo "Set the PODCAST_RELAY_URL secret to the relay address shown in the deploy step above."
+          fi

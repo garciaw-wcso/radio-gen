@@ -1,0 +1,367 @@
+# ============================================================================
+# FILE: .github/workflows/build-apk.yml
+# Copyright (c) 2026 Washtenaw County Sheriff's Office. See the file LICENSE.
+# SPDX-License-Identifier: BSD-3-Clause
+# STATUS: In use. It builds every app.
+#
+# WHAT IS THIS FILE?
+#   Instructions for GitHub's build service ("GitHub Actions"). It turns a
+#   saved station list or podcast list into a signed Android app file (an
+#   APK) and hands the file back to the builder website. GitHub starts a
+#   fresh, temporary computer, follows the steps below on it, and then
+#   throws the computer away.
+#
+# WHEN DOES IT RUN?
+#   1. When someone presses Build on the builder website. The site
+#      passes a build ID, and this workflow fetches that build's list
+#      from the site.
+#   2. On any change to the apps' code. With no build ID, it compiles
+#      both apps against the small sample lists, only to check that the
+#      code still builds. Nothing is sent anywhere.
+#
+# WHY DOES IT MATTER?
+#   This is where the list is checked and locked in. Every station or feed
+#   is tested by the generator before the app is compiled, and the list is
+#   written into the app. The signing key is used here and nowhere else.
+#
+# WHAT IT DOES NOT DO
+#   - It does not install anything on a tablet. A person downloads the
+#     finished app from the builder website and pushes it out with
+#     device management.
+#   - It does not print secrets. Values typed into the builder page are
+#     passed as data, never pasted into a command, so they cannot be
+#     used to run commands here.
+#
+# WHAT HAPPENS IF IT IS REMOVED OR BROKEN?
+#   No new app can be built. Apps already installed are not affected.
+#
+# NEVER CHANGE WITHOUT REVIEW:
+#   - "permissions". This workflow may only read the code.
+#   - The step "Check build ID".
+#   - The step "Load signing key". The key must never be written
+#     anywhere that outlives the temporary computer.
+#   - The two generator steps. They are what checks every address on the
+#     list.
+#   - The rule for working out the relay key in "Compile APK".
+#     deploy-workers.yml uses the same rule.
+# ============================================================================
+name: Build radio or podcast APK
+
+on:
+  # WHAT: Started by the builder website with a build ID, or by hand from the Actions page
+  #       (leave the ID empty to compile the sample lists).
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Build ID from the upload page (leave empty to build the sample list)"
+        required: false
+        default: ""
+  # WHAT: Also runs on any change to the apps, the generators, the samples or this file, as
+  #       a compile check.
+  push:
+    branches: [main]
+    paths: ["app/**", "podcast/**", "generator/**", "samples/**", "*.gradle.kts", ".github/workflows/build-apk.yml"]
+  pull_request:
+    paths: ["app/**", "podcast/**", "generator/**", "samples/**", "*.gradle.kts", ".github/workflows/build-apk.yml"]
+
+# WHAT: What this workflow may do to the repository: read it, nothing more.
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash   # bash with pipefail, so a failure inside a pipe fails the step
+
+# WHAT: Two runs for the same build ID never overlap.
+concurrency:
+  group: apk-${{ github.event.inputs.job_id || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04   # pinned: this image ships the Android SDK
+    timeout-minutes: 30
+    # WHAT: Values every step needs: the build ID, the builder website's address, the shared
+    #       secret this workflow shows the website, and a link to this run.
+    # WHY:  They are handed to the steps as named values. They are never pasted into a
+    #       command, so nothing typed into the builder page can be run as a command here.
+    env:
+      # Passed through env (never ${{ }} inside scripts) so uploaded values can't inject shell.
+      JOB_ID: ${{ github.event.inputs.job_id }}
+      SERVICE_URL: ${{ secrets.RADIO_SERVICE_URL }}
+      CI_SECRET: ${{ secrets.RADIO_CI_SECRET }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      # This organization's app IDs. See docs/SETUP.md, step 3.
+      RADIO_APP_ID: ${{ vars.RADIO_APP_ID }}
+      PODCAST_APP_ID: ${{ vars.PODCAST_APP_ID }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # WHAT: With no build ID this is a compile check, so build both apps. (For a real
+      #       build, the kind comes from the build's own record, further down.)
+      - name: Code-check build compiles both apps
+        if: env.JOB_ID == ''
+        run: echo "KIND=both" >> "$GITHUB_ENV"
+
+      # WHAT: Refuse a build ID that is not in the exact form the website produces (date,
+      #       time and six characters), and stop if the website's address or the shared
+      #       secret is missing.
+      - name: Check build ID
+        if: env.JOB_ID != ''
+        run: |
+          [[ "$JOB_ID" =~ ^[0-9]{8}-[0-9]{6}-[a-z0-9]{6}$ ]] || { echo "Bad job id"; exit 1; }
+          [[ -n "$SERVICE_URL" && -n "$CI_SECRET" ]] || { echo "RADIO_SERVICE_URL / RADIO_CI_SECRET secrets missing"; exit 1; }
+
+      # WHAT: Get ready to pass the website's sign-in.
+      # WHY:  The builder website is behind Cloudflare Access. People sign in. This workflow
+      #       cannot, so it shows a "service token" made for it.
+      # HOW:  The token is written to a private file the download tool reads, so it never
+      #       appears in the log.
+      - name: Prepare Cloudflare Access credentials
+        if: env.JOB_ID != ''
+        env:
+          CF_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          umask 077
+          : > "$RUNNER_TEMP/access.curlrc"
+          if [[ -n "$CF_ID" && -n "$CF_SECRET" ]]; then
+            printf 'header = "CF-Access-Client-Id: %s"\nheader = "CF-Access-Client-Secret: %s"\n' "$CF_ID" "$CF_SECRET" > "$RUNNER_TEMP/access.curlrc"
+          fi
+          echo "CURL_ACCESS=$RUNNER_TEMP/access.curlrc" >> "$GITHUB_ENV"
+
+      # WHAT: Tell the website the build has begun, so its page shows "building" with a link
+      #       to this run.
+      - name: Tell the upload page the build started
+        if: env.JOB_ID != ''
+        run: |
+          curl -fsS -K "$CURL_ACCESS" -X POST "$SERVICE_URL/ci/jobs/$JOB_ID/status" \
+            -H "Authorization: Bearer $CI_SECRET" -H "Content-Type: application/json" \
+            -d "$(jq -n --arg u "$RUN_URL" '{status:"building", message:"Checking the list and compiling", runUrl:$u}')"
+
+      # WHAT: Fetch this build's record and list files from the website, and read the
+      #       build's settings from the record (app name, version, radio or podcast, video
+      #       limit).
+      # HOW:  If the website answers with a sign-in page or a refusal, stop with a message
+      #       that says what to check. File names are checked before use.
+      - name: Download the uploaded whitelist
+        if: env.JOB_ID != ''
+        run: |
+          mkdir -p job/input
+          code=$(curl -sS -K "$CURL_ACCESS" -o job/manifest.json -w '%{http_code}' \
+            "$SERVICE_URL/ci/jobs/$JOB_ID/manifest" -H "Authorization: Bearer $CI_SECRET")
+          if [[ "$code" =~ ^30[0-9]$ || "$code" == "401" || "$code" == "403" ]] || ! jq -e --arg id "$JOB_ID" '.id == $id' job/manifest.json > /dev/null 2>&1; then
+            echo "::error::The upload page didn't hand over the build (HTTP $code). If this is 302, 401 or 403, Cloudflare Access is blocking the build server: check the Service Auth policy for the radio-builder-ci token on the Worker's Access application, and the CF_ACCESS_CLIENT_ID / CF_ACCESS_CLIENT_SECRET repository secrets."
+            exit 1
+          fi
+          [[ $(jq '.files | length' job/manifest.json) -gt 0 ]] || { echo "::error::The build has no station list files."; exit 1; }
+          jq -r '.files[]' job/manifest.json | while IFS= read -r f; do
+            [[ "$f" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad file name"; exit 1; }
+            curl -fsS -K "$CURL_ACCESS" "$SERVICE_URL/ci/jobs/$JOB_ID/input/$f" -H "Authorization: Bearer $CI_SECRET" -o "job/input/$f"
+          done
+          {
+            echo "APP_NAME=$(jq -r .appName job/manifest.json)"
+            echo "VERSION_NAME=$(jq -r .versionName job/manifest.json)"
+            echo "VERSION_CODE=$(jq -r .versionCode job/manifest.json)"
+            echo "SHOW_NOW_PLAYING=$(jq -r .showNowPlaying job/manifest.json)"
+            echo "KIND=$(jq -r '.kind // "radio"' job/manifest.json)"
+            echo "VIDEO_MAX_HEIGHT=$(jq -r '.videoMaxHeight // 0' job/manifest.json)"
+          } >> "$GITHUB_ENV"
+
+      # WHAT: Install Python, which runs the two generators.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # WHAT: Radio builds. Run generator/build_whitelist.py, which tests every station,
+      #       writes the station list and the approved site names into the app's folders,
+      #       and writes a report.
+      # NOTE: Compile-check builds skip the live tests ("--no-probe") so they do not fail
+      #       because a sample station is off the air.
+      - name: Build the whitelist (checks every stream)
+        if: env.KIND != 'podcast'
+        run: |
+          if [[ -n "$JOB_ID" ]]; then
+            python3 generator/build_whitelist.py job/input/* \
+              --assets app/src/main/assets --res app/src/main/res --report whitelist-report.md
+          else
+            # Sample/code-check builds stay offline-tolerant.
+            python3 generator/build_whitelist.py samples/stations.csv samples/example.pls samples/example.m3u \
+              --assets app/src/main/assets --res app/src/main/res --report whitelist-report.md --no-probe
+          fi
+          echo "ITEM_COUNT=$(jq '.stations | length' app/src/main/assets/whitelist.json)" >> "$GITHUB_ENV"
+          echo "REPORT=whitelist-report.md" >> "$GITHUB_ENV"
+          cat whitelist-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      # WHAT: Podcast builds. Run generator/build_podcasts.py, which checks every feed,
+      #       downloads and shrinks each cover, writes the show list into the app's folder,
+      #       and writes a report. Pillow is the picture library it uses.
+      - name: Build the podcast show list (checks every feed)
+        if: env.KIND != 'radio'
+        run: |
+          pip install --quiet pillow
+          if [[ -n "$JOB_ID" ]]; then
+            python3 generator/build_podcasts.py job/input/* --assets podcast/src/main/assets --report podcast-report.md
+          else
+            python3 generator/build_podcasts.py samples/podcasts.csv --assets podcast/src/main/assets --report podcast-report.md --no-probe
+          fi
+          if [[ "$KIND" == "podcast" ]]; then
+            echo "ITEM_COUNT=$(jq '.shows | length' podcast/src/main/assets/podcasts.json)" >> "$GITHUB_ENV"
+            echo "REPORT=podcast-report.md" >> "$GITHUB_ENV"
+          fi
+          cat podcast-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      # WHAT: Install Java 17, which the Android build tools run on.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # WHAT: Make sure the Android building kit on this computer has the pieces for Android
+      #       15 (version 35).
+      - name: Android SDK packages
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [[ -x "$SDKM" ]] || { echo "Android SDK not found on this runner image (ANDROID_HOME=$ANDROID_HOME)"; exit 1; }
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "platforms;android-35" "build-tools;35.0.0" "platform-tools" > /dev/null
+
+      # WHAT: Install Gradle, the build tool, at a fixed version.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      # WHAT: Put the signing key where the build can use it.
+      # WHY:  Android accepts an update only if it is signed with the same key as the
+      #       installed app.
+      # HOW:  The key is kept in the repository's secret store as text. It is turned back
+      #       into a file in this computer's temporary folder, which is destroyed when the
+      #       run ends. A real build without a key is refused. A compile check may go
+      #       without.
+      - name: Load signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.RADIO_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" ]]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "RADIO_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          elif [[ -n "$JOB_ID" ]]; then
+            echo "RADIO_KEYSTORE_BASE64 secret is required for real builds"; exit 1
+          fi
+
+      # WHAT: Build the app, passing in the settings for this build.
+      # HOW:  The relay key is the secret PODCAST_RELAY_KEY if set, otherwise worked out
+      #       from RADIO_CI_SECRET exactly as deploy-workers.yml does. A podcast build
+      #       without the relay's address is refused. A real build is also refused
+      #       unless this organization's app ID is set (repository variable RADIO_APP_ID
+      #       or PODCAST_APP_ID). Compile checks use example IDs.
+      # NOTE: The label "wcso-podcast-relay:" is only a fixed piece of text mixed into the
+      #       key's fingerprint. NEVER CHANGE IT. See deploy-workers.yml.
+      #        If the build fails, the compiler's
+      #       error lines are repeated as notes on the run's summary page.
+      - name: Compile APK
+        env:
+          RADIO_KEYSTORE_PASSWORD: ${{ secrets.RADIO_KEYSTORE_PASSWORD }}
+          RADIO_KEY_ALIAS: ${{ secrets.RADIO_KEY_ALIAS }}
+          RADIO_KEY_PASSWORD: ${{ secrets.RADIO_KEY_PASSWORD }}
+          RELAY_URL: ${{ secrets.PODCAST_RELAY_URL }}
+          RELAY_KEY: ${{ secrets.PODCAST_RELAY_KEY }}
+        run: |
+          set -o pipefail
+          # Same rule as the deploy workflow: PODCAST_RELAY_KEY, else derived from RADIO_CI_SECRET.
+          if [[ -z "$RELAY_KEY" && -n "$CI_SECRET" ]]; then
+            RELAY_KEY=$(printf 'wcso-podcast-relay:%s' "$CI_SECRET" | sha256sum | cut -d' ' -f1)
+            echo "::add-mask::$RELAY_KEY"
+          fi
+          # A real build must use this organization's own app ID. An app built under a
+          # different ID installs as a separate app and cannot update the one in use.
+          ID_RE='^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$'
+          if [[ -n "$JOB_ID" ]]; then
+            if [[ "$KIND" == "podcast" ]]; then
+              [[ "$PODCAST_APP_ID" =~ $ID_RE ]] || { echo "::error::Set the repository variable PODCAST_APP_ID (for example org.example.podcasts) before building. See docs/SETUP.md."; exit 1; }
+            else
+              [[ "$RADIO_APP_ID" =~ $ID_RE ]] || { echo "::error::Set the repository variable RADIO_APP_ID (for example org.example.radio) before building. See docs/SETUP.md."; exit 1; }
+            fi
+          else
+            RADIO_APP_ID="org.example.radio"; PODCAST_APP_ID="org.example.podcasts"
+          fi
+          case "$KIND" in
+            radio) TASKS=":app:assembleRelease" ;;
+            podcast) TASKS=":podcast:assembleRelease"
+              [[ -n "$RELAY_URL" && -n "$RELAY_KEY" ]] || { echo "::error::The PODCAST_RELAY_URL repository secret is required for podcast builds."; exit 1; } ;;
+            *) TASKS=":app:assembleRelease :podcast:assembleRelease" ;;
+          esac
+          gradle $TASKS --no-daemon --stacktrace 2>&1 \
+            -Pradio.applicationId="$RADIO_APP_ID" \
+            -Ppodcast.applicationId="$PODCAST_APP_ID" \
+            -Pradio.appName="${APP_NAME:-Radio}" \
+            -Pradio.versionName="${VERSION_NAME:-0.0.0-sample}" \
+            -Pradio.versionCode="${VERSION_CODE:-1}" \
+            -Pradio.showNowPlaying="${SHOW_NOW_PLAYING:-true}" \
+            -Ppodcast.appName="${APP_NAME:-Podcasts}" \
+            -Ppodcast.versionName="${VERSION_NAME:-0.0.0-sample}" \
+            -Ppodcast.versionCode="${VERSION_CODE:-1}" \
+            -Ppodcast.relayUrl="${RELAY_URL:-}" \
+            -Ppodcast.relayKey="${RELAY_KEY:-}" \
+            -Ppodcast.videoMaxHeight="${VIDEO_MAX_HEIGHT:-0}" \
+            | tee "$RUNNER_TEMP/gradle.log" || {
+            # Surface compiler errors as annotations so they show on the run summary.
+            grep -E '^e: |error:|What went wrong' -A2 "$RUNNER_TEMP/gradle.log" | head -40 | sed 's/^/::error::/' ; exit 1; }
+
+      # WHAT: Check the finished app's signature and work out its fingerprint (a SHA-256
+      #       code that changes if a single byte of the file changes). The website shows
+      #       both, so the file can be checked after download.
+      - name: Verify signature and fingerprint
+        run: |
+          MOD=app; [[ "$KIND" == "podcast" ]] && MOD=podcast
+          APK=$(ls $MOD/build/outputs/apk/release/*.apk | head -1)
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          if [[ -n "${RADIO_KEYSTORE_PATH:-}" ]]; then
+            "$BT/apksigner" verify --print-certs "$APK" | tee signer.txt
+            CERT=$(grep -m1 "SHA-256 digest" signer.txt | awk '{print $NF}')
+            echo "CERT_SHA256=$CERT" >> "$GITHUB_ENV"
+          fi
+          "$BT/aapt2" dump badging "$APK" | head -3
+          mkdir -p out
+          cp "$APK" out/app.apk
+          echo "APK_SHA256=$(sha256sum out/app.apk | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          if [[ "$KIND" == "both" ]]; then cp podcast/build/outputs/apk/release/*.apk out/podcast.apk; fi
+
+      # WHAT: Keep the app and the report with this run for 30 days, as a second place to
+      #       fetch them from.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ github.run_number }}
+          path: |
+            out/*.apk
+            whitelist-report.md
+            podcast-report.md
+          if-no-files-found: warn
+          retention-days: 30
+
+      # WHAT: Send the report and the app to the website, then mark the build as succeeded
+      #       with its fingerprints and the number of stations or shows.
+      - name: Send the APK back to the upload page
+        if: env.JOB_ID != ''
+        run: |
+          curl -fsS -K "$CURL_ACCESS" -X PUT "$SERVICE_URL/ci/jobs/$JOB_ID/report" -H "Authorization: Bearer $CI_SECRET" \
+            --data-binary @"$REPORT"
+          curl -fsS -K "$CURL_ACCESS" -X PUT "$SERVICE_URL/ci/jobs/$JOB_ID/apk" -H "Authorization: Bearer $CI_SECRET" \
+            -H "Content-Type: application/vnd.android.package-archive" --data-binary @out/app.apk
+          curl -fsS -K "$CURL_ACCESS" -X POST "$SERVICE_URL/ci/jobs/$JOB_ID/status" \
+            -H "Authorization: Bearer $CI_SECRET" -H "Content-Type: application/json" \
+            -d "$(jq -n --arg u "$RUN_URL" --arg s "$APK_SHA256" --arg c "${CERT_SHA256:-}" --argjson n "$ITEM_COUNT" \
+                 --arg what "$([[ "$KIND" == podcast ]] && echo shows || echo stations)" \
+                 '{status:"succeeded", message:"\($n) \($what). Ready to upload to the MDM.", runUrl:$u, sha256:$s, certSha256:$c, stationCount:$n}')"
+
+      # WHAT: If any step failed, send whatever report exists and mark the build as failed,
+      #       with a link to this run.
+      - name: Report failure to the upload page
+        if: failure() && env.JOB_ID != ''
+        run: |
+          R=whitelist-report.md; [[ "$KIND" == "podcast" ]] && R=podcast-report.md
+          [[ -f "$R" ]] && curl -sS -K "$CURL_ACCESS" -X PUT "$SERVICE_URL/ci/jobs/$JOB_ID/report" \
+            -H "Authorization: Bearer $CI_SECRET" --data-binary @"$R" || true
+          curl -sS -K "$CURL_ACCESS" -X POST "$SERVICE_URL/ci/jobs/$JOB_ID/status" \
+            -H "Authorization: Bearer $CI_SECRET" -H "Content-Type: application/json" \
+            -d "$(jq -n --arg u "$RUN_URL" '{status:"failed", message:"Build failed. Open the build log for details; if nothing passed the check, see the build report.", runUrl:$u}')"

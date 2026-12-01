@@ -1,0 +1,5 @@
+ABOUT THIS APP
+
+This app is built from open-source software. The software's license is printed first. After it come the libraries packed into the app and the full text of their licenses.
+
+The stations, shows, names, logos and covers this app presents belong to their owners and are not covered by these licenses.

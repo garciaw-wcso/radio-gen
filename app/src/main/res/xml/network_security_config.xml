@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    FILE: app/src/main/res/xml/network_security_config.xml
+    Copyright (c) 2026 Washtenaw County Sheriff's Office. See the file LICENSE.
+    SPDX-License-Identifier: BSD-3-Clause
+
+    WHAT IS THIS FILE?
+      A stand-in. The real file is written over this one on every build by
+      generator/build_whitelist.py. The real file names each site the
+      approved stations stream from, and tells Android to refuse everything
+      else that is not encrypted.
+
+    WHY DOES IT EXIST?
+      Android will not build the app unless a file with this name exists, so
+      a safe default is kept here: no unencrypted connections at all.
+
+    WHAT HAPPENS IF IT IS REMOVED OR BROKEN?
+      The app will not build. If the generated version were missing,
+      stations that stream without encryption would not play.
+
+    NEVER CHANGE WITHOUT REVIEW:
+      Do not set cleartextTrafficPermitted to "true" here. That would allow
+      unencrypted connections to any site.
+-->
+<!-- Placeholder. generator/build_whitelist.py overwrites this on every build. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>
