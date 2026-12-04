@@ -1,4 +1,4 @@
-# radio-gen: a builder for locked radio and podcast apps
+# radio-gen: a builder for whitelisted radio and podcast apps
 
 ## What this repository is
 
@@ -26,7 +26,7 @@ It holds five things, kept apart on purpose:
    turn a list into the files an app is built from.
 5. **Documentation and tools** (`docs/`, `tools/`, `samples/`).
 
-You do not need to be a software engineer to work here. Every file explains
+You should not need to be a software engineer to deploy this. Every file explains
 itself in plain language, and every technical word is defined in
 `docs/GLOSSARY.md`.
 
